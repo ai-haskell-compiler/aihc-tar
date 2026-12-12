@@ -86,8 +86,7 @@ encodeEntry entry = do
         Directory p m -> (p, m, 53, B.empty)
   validatePath path
   when (mode < 0 || mode > 4095) (Left "unsupported mode")
-  let storedPath = if kind == 53 then path <> C.pack "/" else path
-  (name, prefix) <- splitPath storedPath
+  (name, prefix) <- splitPath path
   modeField <- octal 8 (toInteger mode)
   sizeField <- octal 12 (toInteger (B.length content))
   zero8 <- octal 8 0

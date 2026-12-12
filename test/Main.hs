@@ -12,10 +12,12 @@ main = do
   let longPath = C.pack (replicate 90 'a' ++ "/" ++ replicate 90 'b')
       entries = [Directory (C.pack "dir") 0o755, File (C.pack "dir/empty") 0o644 B.empty,
                  File longPath 0o755 (B.replicate 513 42)]
+      directories = [Directory (B.replicate 100 97) 0o755, Directory longPath 0o755]
   archive <- case writeTar entries of
     Left err -> fail err
     Right bytes -> pure bytes
   check "round trip" (readTar archive == Right entries)
+  check "long directory names" ((writeTar directories >>= readTar) == Right directories)
   check "empty archive" (readTar (B.replicate 1024 0) == Right [])
   check "empty write" (writeTar [] == Right (B.replicate 1024 0))
   check "invalid checksum" (isLeft (readTar (replace 0 (C.pack "z") archive)))
