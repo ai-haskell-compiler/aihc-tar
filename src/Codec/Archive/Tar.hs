@@ -16,7 +16,6 @@ where
 import Data.Bits ((.&.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
-import Data.Char (chr)
 import Data.Word (Word8)
 
 -- | A header field stored as an octal number.
@@ -95,9 +94,10 @@ data Error
 
 -- | One member, in archive order.
 --
--- 'entryComponents' are the path segments. They contain no slashes.
+-- 'entryComponents' are the bytes of each path segment. A segment contains
+-- no slashes.
 data Entry = Entry
-  { entryComponents :: [String],
+  { entryComponents :: [ByteString],
     entryContent :: Content
   }
   deriving (Eq, Show)
@@ -115,9 +115,10 @@ data Content
 -- | Read every member of an archive.
 --
 -- The archive must be POSIX ustar, end with two zero blocks and nothing
--- after them, and contain only regular files and directories. Paths are
--- relative ASCII without @.@, @..@, a backslash, or a colon. A regular
--- file's path is not a prefix of another member. Anything else is an 'Error'.
+-- after them, and contain only regular files and directories. Each path
+-- segment is relative ASCII without @.@, @..@, a backslash, or a colon. A
+-- regular file's path is not a prefix of another member. Anything else is
+-- an 'Error'.
 readEntries :: ByteString -> Either Error [Entry]
 readEntries bs = go [] bs >>= validateEntries
   where
@@ -183,7 +184,7 @@ data ContentKind = FileKind | DirectoryKind
 
 -- | An empty name with a prefix is that prefix followed by a slash.
 -- On a regular file the trailing slash is an error.
-entryPath :: ContentKind -> ByteString -> ByteString -> Either Error [String]
+entryPath :: ContentKind -> ByteString -> ByteString -> Either Error [ByteString]
 entryPath kind prefix name
   | not (BS.null name) && not (BS.null prefix) =
       pathComponents kind (prefix <> BS.singleton slash <> name)
@@ -191,7 +192,7 @@ entryPath kind prefix name
       pathComponents kind (prefix <> BS.singleton slash)
   | otherwise = pathComponents kind name
 
-pathComponents :: ContentKind -> ByteString -> Either Error [String]
+pathComponents :: ContentKind -> ByteString -> Either Error [ByteString]
 pathComponents kind path
   | BS.null path = Left EmptyPath
   | BS.head path == slash = Left AbsolutePath
@@ -200,22 +201,17 @@ pathComponents kind path
       let stripped = case kind of
             DirectoryKind -> stripTrailingSlashes path
             FileKind -> path
-      parts <- mapM decodeAscii (BS.split slash stripped)
-      mapM classify parts
+      mapM classify (BS.split slash stripped)
 
-classify :: String -> Either Error String
-classify "" = Left EmptyPathComponent
-classify "." = Left DotPathComponent
-classify ".." = Left ParentPathComponent
+classify :: ByteString -> Either Error ByteString
 classify part
-  | '\\' `elem` part = Left BackslashInPath
-  | ':' `elem` part = Left ColonInPath
+  | BS.null part = Left EmptyPathComponent
+  | BS.any (>= 128) part = Left NonAsciiPath
+  | part == dot = Left DotPathComponent
+  | part == dotDot = Left ParentPathComponent
+  | BS.elem backslash part = Left BackslashInPath
+  | BS.elem colon part = Left ColonInPath
   | otherwise = Right part
-
-decodeAscii :: ByteString -> Either Error String
-decodeAscii bs
-  | BS.any (>= 128) bs = Left NonAsciiPath
-  | otherwise = Right (map (chr . fromIntegral) (BS.unpack bs))
 
 stripTrailingSlashes :: ByteString -> ByteString
 stripTrailingSlashes bs
@@ -310,6 +306,18 @@ blockSize = 512
 
 slash :: Word8
 slash = 47
+
+backslash :: Word8
+backslash = 92
+
+colon :: Word8
+colon = 58
+
+dot :: ByteString
+dot = BS.singleton 46
+
+dotDot :: ByteString
+dotDot = BS.pack [46, 46]
 
 space :: Word8
 space = 32

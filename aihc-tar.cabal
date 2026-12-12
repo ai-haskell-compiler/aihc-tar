@@ -44,6 +44,8 @@ executable aihc-tar
     bytestring,
     directory,
     filepath,
+    os-string,
+    unix,
     aihc-tar
 
 test-suite minefield
