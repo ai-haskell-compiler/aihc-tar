@@ -8,9 +8,14 @@ description:
   Conformance is the tar-minefield suite vendored under minefield/.
 license: Unlicense
 license-file: LICENSE
+author: David Himmelstrup
+maintainer: David Himmelstrup <lemmih@gmail.com>
+homepage: https://github.com/ai-haskell-compiler/aihc-tar
+bug-reports: https://github.com/ai-haskell-compiler/aihc-tar/issues
 category: Codec
 build-type: Simple
-tested-with: GHC == 9.12.4
+tested-with: GHC == 9.14.2
+extra-doc-files: README.md
 extra-source-files:
   minefield/LICENSE
   minefield/REVISION
@@ -20,6 +25,10 @@ extra-source-files:
   minefield/suite/archives/*.json
   minefield/suite/archives/*.tar
   scripts/update-minefield.sh
+
+source-repository head
+  type: git
+  location: https://github.com/ai-haskell-compiler/aihc-tar
 
 flag extractor
   description: Build the test extractor that the minefield suite drives. Not for installation.
@@ -38,9 +47,9 @@ library
   hs-source-dirs: src
   build-depends:
     base >= 4.18 && < 5,
-    bytestring,
-    containers,
-    text
+    bytestring >= 0.11 && < 0.13,
+    containers >= 0.6 && < 0.9,
+    text >= 2.0 && < 2.2
 
 executable aihc-tar
   import: warnings
