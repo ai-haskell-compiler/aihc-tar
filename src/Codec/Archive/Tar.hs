@@ -26,9 +26,14 @@ import Data.Bits ((.&.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder (Builder, byteString, toLazyByteString)
+import Data.ByteString.Char8 qualified as C
 import Data.ByteString.Lazy qualified as LBS
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
+import Data.Text.Encoding (decodeUtf8')
 import Data.Word (Word8)
 
 -- | A header field stored as an octal number.
@@ -47,6 +52,7 @@ data NumericField
 data NameField
   = Name
   | Prefix
+  | LinkName
   deriving (Eq, Show)
 
 -- | Why reading an archive stopped.
@@ -69,7 +75,16 @@ data Error
     InvalidOctal NumericField
   | -- | A numeric field does not fit in memory.
     FieldTooLarge NumericField
-  | -- | The type flag is not a regular file or a directory.
+  | -- | A pax or GNU long-name record is malformed, or sets something
+    -- other than a path.
+    InvalidExtendedHeader
+  | -- | A link has a non-zero size.
+    NonZeroLinkSize
+  | -- | A link target is empty, absolute, not UTF-8, escapes the
+    -- destination, or a hardlink does not name an earlier regular file with
+    -- the same mode.
+    InvalidLinkTarget
+  | -- | The type flag is not a supported member type.
     UnsupportedTypeFlag Word8
   | -- | The magic is not the POSIX @ustar\\0@ magic.
     UnrecognizedFormat
@@ -126,6 +141,10 @@ data Content
         regularBytes :: ByteString
       }
   | Directory
+  | -- | A symbolic link and its target.
+    Symlink ByteString
+  | -- | A hard link to an earlier regular file, as path segments.
+    Hardlink [ByteString]
   deriving (Eq, Show)
 
 -- | Reader state. Begin with 'start', add bytes with 'supply', and pull
@@ -135,8 +154,25 @@ data State = State
     input :: ByteString,
     file :: File,
     dirPaths :: Set ByteString,
-    filePaths :: Set ByteString
+    filePaths :: Set ByteString,
+    regulars :: Map ByteString Bool,
+    pending :: Pending
   }
+
+-- | What extended headers have said about the next member.
+data Pending = Pending
+  { pendingPath :: Maybe ByteString,
+    pendingLink :: Maybe ByteString,
+    pendingSize :: Maybe Integer,
+    pendingPax :: Bool,
+    pendingGnu :: Bool
+  }
+
+noPending :: Pending
+noPending = Pending Nothing Nothing Nothing False False
+
+hasPending :: Pending -> Bool
+hasPending (Pending p l z x g) = isJust p || isJust l || isJust z || x || g
 
 -- | What the machine is doing.
 --
@@ -156,7 +192,8 @@ data File = File
     fileExecutable :: Bool,
     fileBody :: Builder,
     fileLeft :: Int,
-    filePad :: Int
+    filePad :: Int,
+    fileMeta :: Maybe Meta
   }
 
 -- | One step of the machine.
@@ -170,10 +207,10 @@ data Step
 
 -- | Waiting for the first header.
 start :: State
-start = State Header BS.empty blank Set.empty Set.empty
+start = State Header BS.empty blank Set.empty Set.empty Map.empty noPending
 
 blank :: File
-blank = File BS.empty False mempty 0 0
+blank = File BS.empty False mempty 0 0 Nothing
 
 -- | Append a chunk to the unconsumed input.
 supply :: State -> ByteString -> State
@@ -244,8 +281,10 @@ header :: State -> Step
 header st
   | BS.length (input st) < blockSize = Wait st
   | isZeroBlock (BS.take blockSize (input st)) =
-      advance st {mode = EndBlock, input = BS.drop blockSize (input st)}
-  | otherwise = case parseHeader (BS.take blockSize (input st)) of
+      if hasPending (pending st)
+        then Reject InvalidExtendedHeader
+        else advance st {mode = EndBlock, input = BS.drop blockSize (input st)}
+  | otherwise = case parseHeader (pending st) (BS.take blockSize (input st)) of
       Left err -> Reject err
       Right parsed ->
         let rest = BS.drop blockSize (input st)
@@ -253,14 +292,31 @@ header st
               DirectoryHeader components ->
                 case observe (joined components) True st of
                   Left err -> Reject err
-                  Right st' -> Yield (Entry components Directory) st' {input = rest}
+                  Right st' -> Yield (Entry components Directory) st' {input = rest, pending = noPending}
               FileHeader components executable contentLen padLen ->
                 openFile
-                  st {input = rest}
+                  st {input = rest, pending = noPending}
                   (joined components)
                   executable
+                  Nothing
                   contentLen
                   padLen
+              LinkHeader components executable payload ->
+                linkEntry st {input = rest, pending = noPending} components executable payload
+              MetaHeader meta contentLen padLen ->
+                openFile st {input = rest} BS.empty False (Just meta) contentLen padLen
+
+linkEntry :: State -> [ByteString] -> Bool -> Content -> Step
+linkEntry st components executable payload =
+  let valid = case payload of
+        Hardlink target ->
+          Map.lookup (joined target) (regulars st) == Just executable
+        _ -> True
+   in if not valid
+        then Reject InvalidLinkTarget
+        else case observe (joined components) False st of
+          Left err -> Reject err
+          Right st' -> Yield (Entry components payload) st'
 
 content :: State -> Step
 content st =
@@ -312,8 +368,8 @@ done st
   | BS.null (input st) = Wait st
   | otherwise = Reject TrailingBytes
 
-openFile :: State -> ByteString -> Bool -> Int -> Int -> Step
-openFile st path executable contentLen padLen =
+openFile :: State -> ByteString -> Bool -> Maybe Meta -> Int -> Int -> Step
+openFile st path executable skipped contentLen padLen =
   let st' =
         st
           { file =
@@ -322,7 +378,8 @@ openFile st path executable contentLen padLen =
                   fileExecutable = executable,
                   fileBody = mempty,
                   fileLeft = contentLen,
-                  filePad = padLen
+                  filePad = padLen,
+                  fileMeta = skipped
                 }
           }
    in if contentLen > 0
@@ -332,11 +389,122 @@ openFile st path executable contentLen padLen =
           else yieldFile st'
 
 yieldFile :: State -> Step
+yieldFile st
+  | Just meta <- fileMeta (file st) =
+      let body = LBS.toStrict (toLazyByteString (fileBody (file st)))
+          resume pend = advance st {mode = Header, file = blank, pending = pend}
+          cur = pending st
+          gnuResume pend
+            | pendingPax pend = Reject InvalidExtendedHeader
+            | otherwise = resume pend {pendingGnu = True}
+          longName slot = case slot cur of
+            Nothing
+              | BS.null body || BS.last body /= 0 || BS.elem 0 (BS.init body) ->
+                  Left InvalidExtendedHeader
+              | otherwise -> Right (BS.init body)
+            Just _ -> Left InvalidExtendedHeader
+       in case meta of
+            GlobalMeta
+              | hasPending cur -> Reject InvalidExtendedHeader
+              | globalCommentsOnly body -> resume noPending
+              | otherwise -> Reject (UnsupportedTypeFlag 103)
+            PaxMeta -> case paxRecords body of
+              Left err -> Reject err
+              Right new -> case mergePending cur new of
+                Nothing -> Reject InvalidExtendedHeader
+                Just merged -> resume merged
+            LongNameMeta -> case longName pendingPath of
+              Left err -> Reject err
+              Right name -> gnuResume cur {pendingPath = Just name}
+            LongLinkMeta -> case longName pendingLink of
+              Left err -> Reject err
+              Right name -> gnuResume cur {pendingLink = Just name}
 yieldFile st =
   case observe (filePath (file st)) False st of
     Left err -> Reject err
     Right st' ->
-      Yield (entryFrom (file st)) st' {mode = Header, file = blank}
+      Yield
+        (entryFrom (file st))
+        st'
+          { mode = Header,
+            file = blank,
+            regulars = Map.insert (filePath (file st)) (fileExecutable (file st)) (regulars st')
+          }
+
+-- | Combine extended header values. A value may be set only once.
+mergePending :: Pending -> Pending -> Maybe Pending
+mergePending old new =
+  Pending
+    <$> pick (pendingPath old) (pendingPath new)
+    <*> pick (pendingLink old) (pendingLink new)
+    <*> pick (pendingSize old) (pendingSize new)
+    <*> Just True
+    <*> (if pendingGnu old then Nothing else Just False)
+  where
+    pick (Just _) (Just _) = Nothing
+    pick a b = Just (maybe b Just a)
+
+-- | The @path@, @linkpath@ and @size@ records of a pax extended header.
+-- Records are read by their declared length, so a newline in a value does
+-- not split a record. Keywords that change the mode or layout of a member
+-- are refused.
+paxRecords :: ByteString -> Either Error Pending
+paxRecords = go [] noPending
+  where
+    go seen found body
+      | BS.null body = Right found
+      | otherwise = do
+          let (digits, afterDigits) = BS.span (\b -> b >= 48 && b <= 57) body
+              len = BS.foldl' (\n b -> n * 10 + fromIntegral b - 48) (0 :: Int) digits
+          require
+            ( not (BS.null digits)
+                && BS.length digits < 9
+                && BS.take 1 afterDigits == BS.singleton 32
+                && len <= BS.length body
+                && len > BS.length digits + 1
+                && BS.index body (len - 1) == 10
+            )
+            InvalidExtendedHeader
+          let record = BS.take (len - BS.length digits - 2) (BS.drop 1 afterDigits)
+              (key, value) = BS.break (== 61) record
+          require (not (BS.null value)) InvalidExtendedHeader
+          require (acceptedKey key && key `notElem` seen) InvalidExtendedHeader
+          require (key /= path || BS.notElem 10 value) InvalidExtendedHeader
+          let value' = BS.drop 1 value
+          found' <- case () of
+            _
+              | key == path -> Right found {pendingPath = Just value'}
+              | key == C.pack "linkpath" -> Right found {pendingLink = Just value'}
+              | key == C.pack "size" -> do
+                  require
+                    (not (BS.null value') && (BS.head value' /= 48 || BS.length value' == 1) && BS.length value' < 19 && BS.all (\b -> b >= 48 && b <= 57) value')
+                    InvalidExtendedHeader
+                  Right found {pendingSize = Just (read (C.unpack value'))}
+              | otherwise -> Right found
+          go (key : seen) found' (BS.drop len body)
+    path = C.pack "path"
+    -- Keys that change the mode or layout of a member are refused.
+    acceptedKey key =
+      BS.notElem 0 key
+        && key `notElem` map C.pack ["mode", "SCHILY.realsize"]
+        && not (any (`BS.isPrefixOf` key) (map C.pack ["GNU.sparse.", "SCHILY.acl", "SCHILY.ace"]))
+
+-- | A pax global header is accepted only when every record is a @comment@,
+-- since other keywords would change how later members are read.
+globalCommentsOnly :: ByteString -> Bool
+globalCommentsOnly body
+  | BS.null body = True
+  | otherwise =
+      let (digits, afterDigits) = BS.span (\b -> b >= 48 && b <= 57) body
+          len = BS.foldl' (\n b -> n * 10 + fromIntegral b - 48) (0 :: Int) digits
+       in not (BS.null digits)
+            && BS.length digits < 9
+            && BS.take 1 afterDigits == BS.singleton 32
+            && len <= BS.length body
+            && len > BS.length digits + 1
+            && BS.index body (len - 1) == 10
+            && BS.isPrefixOf (BS.pack [99, 111, 109, 109, 101, 110, 116, 61]) (BS.drop 1 afterDigits)
+            && globalCommentsOnly (BS.drop len body)
 
 entryFrom :: File -> Entry
 entryFrom cur =
@@ -349,40 +517,80 @@ entryFrom cur =
           }
     }
 
+data Meta = GlobalMeta | PaxMeta | LongNameMeta | LongLinkMeta
+  deriving (Eq)
+
 data Header
   = DirectoryHeader [ByteString]
   | FileHeader [ByteString] Bool Int Int
+  | -- | A link with its target.
+    LinkHeader [ByteString] Bool Content
+  | -- | A pax or GNU header that carries data about the next member.
+    MetaHeader Meta Int Int
 
-parseHeader :: ByteString -> Either Error Header
-parseHeader block = do
+parseHeader :: Pending -> ByteString -> Either Error Header
+parseHeader pending block = do
   stored <- parseOctal Checksum (slice 148 8 block)
   require (stored == headerChecksum block) BadChecksum
-  require (slice 257 6 block == ustarMagic) UnrecognizedFormat
-  require (slice 263 2 block == ustarVersion) UnsupportedVersion
-  require (slice 500 12 block == BS.replicate 12 0) NonZeroHeaderPadding
+  let gnu = slice 257 8 block == gnuMagic
+  require (gnu || slice 257 6 block == ustarMagic) UnrecognizedFormat
+  require (gnu || slice 263 2 block == ustarVersion) UnsupportedVersion
+  require (gnu || slice 500 12 block == BS.replicate 12 0) NonZeroHeaderPadding
+  require (not gnu || BS.all (== 0) (slice 345 155 block)) NonZeroHeaderPadding
   let flag = BS.index block 156
   contentKind <- case flag of
     0 -> Right FileKind
     48 -> Right FileKind -- '0'
     53 -> Right DirectoryKind -- '5'
+    103 -> Right (MetaKind GlobalMeta) -- 'g'
+    120 -> Right (MetaKind PaxMeta) -- 'x'
+    76 -> Right (MetaKind LongNameMeta) -- 'L'
+    75 -> Right (MetaKind LongLinkMeta) -- 'K'
+    49 -> Right HardlinkKind -- '1'
+    50 -> Right SymlinkKind -- '2'
     other -> Left (UnsupportedTypeFlag other)
+  case contentKind of
+    MetaKind meta -> do
+      require
+        (meta == GlobalMeta || dotDot `notElem` BS.split slash (BS.takeWhile (/= 0) (slice 0 100 block)))
+        InvalidExtendedHeader
+      parseMeta meta block
+    _ -> parseMember pending gnu block contentKind
+
+parseMeta :: Meta -> ByteString -> Either Error Header
+parseMeta meta block = do
+  size <- parseOctal Size (slice 124 12 block)
+  contentLen <- fitInt Size size
+  padded <- fitInt Size (((size + 511) `div` 512) * 512)
+  Right (MetaHeader meta contentLen (padded - contentLen))
+
+parseMember :: Pending -> Bool -> ByteString -> ContentKind -> Either Error Header
+parseMember pend gnu block contentKind = do
   mode <- parseOctal Mode (slice 100 8 block)
-  _uid <- parseOctal UserId (slice 108 8 block)
-  _gid <- parseOctal GroupId (slice 116 8 block)
+  parseId UserId (slice 108 8 block)
+  parseId GroupId (slice 116 8 block)
   size <- parseOctal Size (slice 124 12 block)
   _mtime <- parseOctal ModificationTime (slice 136 12 block)
   _major <- parseOctal DeviceMajor (slice 329 8 block)
   _minor <- parseOctal DeviceMinor (slice 337 8 block)
   name <- parseName Name (slice 0 100 block)
-  prefix <- parseName Prefix (slice 345 155 block)
-  components <- entryPath contentKind prefix name
+  prefix <- if gnu then Right BS.empty else parseName Prefix (slice 345 155 block)
+  let linkKind = contentKind == SymlinkKind || contentKind == HardlinkKind
+      pathKind = if linkKind then FileKind else contentKind
+  components <- case pendingPath pend of
+    Nothing -> entryPath pathKind prefix name
+    Just path -> do
+      require (isUtf8 path) InvalidExtendedHeader
+      pathComponents' True pathKind path
+  let effective = maybe size id (pendingSize pend)
   case contentKind of
     DirectoryKind
-      | size /= 0 -> Left NonZeroDirectorySize
+      | effective /= 0 -> Left NonZeroDirectorySize
       | otherwise -> Right (DirectoryHeader components)
+    MetaKind _ -> Left EmptyPath
     FileKind -> do
-      contentLen <- fitInt Size size
-      padded <- fitInt Size (((size + 511) `div` 512) * 512)
+      contentLen <- fitInt Size effective
+      padded <- fitInt Size (((effective + 511) `div` 512) * 512)
       Right
         ( FileHeader
             components
@@ -390,8 +598,35 @@ parseHeader block = do
             contentLen
             (padded - contentLen)
         )
+    _ -> do
+      require (effective == 0) NonZeroLinkSize
+      stored <- parseName LinkName (slice 157 100 block)
+      let target = maybe stored id (pendingLink pend)
+      require (not (BS.null target) && isUtf8 target) InvalidLinkTarget
+      if contentKind == SymlinkKind
+        then do
+          require (symlinkStaysInside components target) InvalidLinkTarget
+          Right (LinkHeader components False (Symlink target))
+        else do
+          targetPath <- pathComponents FileKind target
+          Right (LinkHeader components (mode .&. 0o100 /= 0) (Hardlink targetPath))
 
-data ContentKind = FileKind | DirectoryKind
+isUtf8 :: ByteString -> Bool
+isUtf8 = either (const False) (const True) . decodeUtf8'
+
+-- | A symlink target must be relative and, read lexically, must not climb
+-- above the destination.
+symlinkStaysInside :: [ByteString] -> ByteString -> Bool
+symlinkStaysInside components target =
+  BS.head target /= slash && go (length components - 1) (BS.split slash target)
+  where
+    go _ [] = True
+    go depth (part : rest)
+      | part == dotDot = depth > 0 && go (depth - 1) rest
+      | BS.null part || part == dot = go depth rest
+      | otherwise = go (depth + 1) rest
+
+data ContentKind = FileKind | DirectoryKind | SymlinkKind | HardlinkKind | MetaKind Meta
   deriving (Eq)
 
 -- | An empty name with a prefix is that prefix followed by a slash.
@@ -405,20 +640,24 @@ entryPath kind prefix name
   | otherwise = pathComponents kind name
 
 pathComponents :: ContentKind -> ByteString -> Either Error [ByteString]
-pathComponents kind path
+pathComponents = pathComponents' False
+
+-- | The flag allows UTF-8 beyond ASCII, for paths from extended headers.
+pathComponents' :: Bool -> ContentKind -> ByteString -> Either Error [ByteString]
+pathComponents' utf8 kind path
   | BS.null path = Left EmptyPath
   | BS.head path == slash = Left AbsolutePath
   | kind == FileKind && BS.last path == slash = Left TrailingSlashOnFile
   | otherwise = do
       let stripped = case kind of
             DirectoryKind -> stripTrailingSlashes path
-            FileKind -> path
-      mapM classify (BS.split slash stripped)
+            _ -> path
+      mapM (classify utf8) (BS.split slash stripped)
 
-classify :: ByteString -> Either Error ByteString
-classify part
+classify :: Bool -> ByteString -> Either Error ByteString
+classify utf8 part
   | BS.null part = Left EmptyPathComponent
-  | BS.any (>= 128) part = Left NonAsciiPath
+  | not utf8 && BS.any (>= 128) part = Left NonAsciiPath
   | part == dot = Left DotPathComponent
   | part == dotDot = Left ParentPathComponent
   | BS.elem backslash part = Left BackslashInPath
@@ -447,6 +686,14 @@ parseOctal field bs =
                   digits
           _ <- fitInt field value
           Right value
+
+-- | The owner ids are not part of the result, so an all-NUL field and a
+-- base-256 field (high bit set, as GNU tar writes for large ids) are accepted.
+parseId :: NumericField -> ByteString -> Either Error ()
+parseId field bs
+  | BS.all (== 0) bs = Right ()
+  | BS.head bs == 0x80 = Right ()
+  | otherwise = () <$ parseOctal field bs
 
 fitInt :: NumericField -> Integer -> Either Error Int
 fitInt field n
@@ -534,6 +781,10 @@ space = 32
 
 ustarMagic :: ByteString
 ustarMagic = BS.pack [0x75, 0x73, 0x74, 0x61, 0x72, 0x00]
+
+-- | Old GNU magic and version. The bytes after the name are not a ustar prefix.
+gnuMagic :: ByteString
+gnuMagic = BS.pack [0x75, 0x73, 0x74, 0x61, 0x72, 0x20, 0x20, 0x00]
 
 ustarVersion :: ByteString
 ustarVersion = BS.pack [0x30, 0x30]
