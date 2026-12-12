@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: aihc-tar
-version: 0.1.0.0
+version: 0.0.1
 synopsis: Tar archive library
 description:
   A strict tar archive reader and encoder.
