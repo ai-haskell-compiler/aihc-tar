@@ -2,7 +2,7 @@
 
 Tar archive library.
 
-The library parses a strict POSIX ustar subset: regular files and directories, with relative ASCII path bytes. `supply` adds a chunk and `advance` pulls one entry. `readArchive` yields entries lazily. `readEntries` reads a whole archive. `aihc-tar extract` does that before it writes, so a rejection writes nothing.
+The library parses a strict POSIX ustar subset: regular files, directories, symlinks and hardlinks, with relative path bytes (ASCII, or UTF-8 when a pax `path` supplies them). It reads pax extended headers (`path`, `linkpath`, `size`), pax global `comment` headers, GNU long names (`L`, `K`) and the old GNU magic. `supply` adds a chunk and `advance` pulls one entry. `readArchive` yields entries lazily. `readEntries` reads a whole archive. `aihc-tar extract` does that before it writes, so a rejection writes nothing.
 
 How far extraction has come is the [tar-minefield](https://github.com/haampie/tar-minefield) suite vendored in `minefield/` at the commit in `minefield/REVISION`.
 

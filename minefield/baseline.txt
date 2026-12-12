@@ -15,11 +15,11 @@ F10-extended-pax-size-before-gnu-long	reject	ok
 F11-magic-odd-version	reject	ok	
 F12-number-size-gap	reject	ok	
 F13-pax-newline-in-path	reject	ok	
-F14-pax-size-disagrees	tolerate	minus	
+F14-pax-size-disagrees	tolerate	plus	
 F15-pax-size-on-dir	reject	ok	
 F16-type-unknown	reject	ok	
-F17-pax-global-comment	accept	bad	rejects a case to accept
-F18-pax-global-comment-after-members	tolerate	minus	
+F17-pax-global-comment	accept	ok	
+F18-pax-global-comment-after-members	tolerate	plus	
 F19-pax-global-between-extended-and-member	reject	ok	
 F20-pax-global-size	reject	ok	
 F21-pax-size-empty	reject	ok	
@@ -29,10 +29,10 @@ F24-pax-size-leading-space	reject	ok
 F25-pax-size-not-ascii-digits	reject	ok	
 F26-pax-size-leading-zero	reject	ok	
 F27-pax-size-too-large	reject	ok	
-F28-pax-newline-in-comment	accept	bad	rejects a case to accept
+F28-pax-newline-in-comment	accept	ok	
 F29-number-size-base256-negative	reject	ok	
 F30-number-size-base256-too-large	reject	ok	
-F31-pax-xattr-not-utf8	accept	bad	rejects a case to accept
+F31-pax-xattr-not-utf8	accept	ok	
 F32-checksum-leading-space	tolerate	minus	
 F33-size-on-dir	reject	ok	
 F34-size-on-hardlink	reject	ok	
@@ -43,8 +43,8 @@ F38-size-on-hardlink-without-pax	reject	ok
 F39-format-pax-after-v7	reject	ok	
 F40-number-size-no-terminator	reject	ok	
 F41-number-size-leading-nul	reject	ok	
-F42-pax-comment-not-utf8	tolerate	minus	
-F43-pax-global-comment-not-utf8	tolerate	minus	
+F42-pax-comment-not-utf8	tolerate	plus	
+F43-pax-global-comment-not-utf8	tolerate	plus	
 F44-pax-global-size-empty	reject	ok	
 F45-type-gnu-sparse	reject	ok	
 F46-pax-size-on-symlink	reject	ok	
@@ -58,9 +58,9 @@ F53-type-gnu-old-long-name	reject	ok
 F54-format-pax-header-without-magic	reject	ok	
 F55-type-contiguous	tolerate	minus	
 F56-number-size-base256	tolerate	minus	
-F57-pax-newline-in-comment-path	accept	bad	rejects a case to accept
-F58-pax-newline-in-comment-then-size	accept	bad	rejects a case to accept
-F59-pax-nul-in-xattr	accept	bad	rejects a case to accept
+F57-pax-newline-in-comment-path	accept	ok	
+F58-pax-newline-in-comment-then-size	accept	ok	
+F59-pax-nul-in-xattr	accept	ok	
 F60-trailing-slash-file-with-size	reject	ok	
 F61-number-uid-not-octal	reject	ok	
 F62-pax-schily-realsize	reject	ok	
@@ -80,10 +80,10 @@ F75-pax-size-decimal-point	reject	ok
 F76-checksum-byte-after-nul	reject	ok	
 F77-checksum-leading-nul	reject	ok	
 F78-pax-nul-in-key	reject	ok	
-F79-number-uid-gid-empty	accept	bad	rejects a case to accept
-F80-number-uid-base256	accept	bad	rejects a case to accept
-F81-pax-unknown-key	accept	bad	rejects a case to accept
-F82-pax-times	accept	bad	rejects a case to accept
+F79-number-uid-gid-empty	accept	ok	
+F80-number-uid-base256	accept	ok	
+F81-pax-unknown-key	accept	ok	
+F82-pax-times	accept	ok	
 F83-size-on-fifo	reject	ok	
 K01-kind-trailing-slash-file	reject	ok	
 K02-linkname-on-file	tolerate	plus	
@@ -100,10 +100,10 @@ K12-pax-acl	reject	ok
 K13-number-mode-base256	reject	ok	
 K14-file-named-dot	reject	ok	
 K15-file-trailing-dot	reject	ok	
-K16-pax-linkpath-on-file	tolerate	minus	
-N01-gnu-long-name	accept	bad	rejects a case to accept
+K16-pax-linkpath-on-file	tolerate	plus	
+N01-gnu-long-name	accept	ok	
 N02-name-fills-field	accept	ok	
-N03-pax-long-name	accept	bad	rejects a case to accept
+N03-pax-long-name	accept	ok	
 N04-ustar-prefix	accept	ok	
 N05-name-dot	tolerate	minus	
 N06-name-leading-dot-slash	tolerate	minus	
@@ -127,8 +127,8 @@ N23-extended-gnu-long-then-pax	reject	ok
 N24-pax-hdrcharset-binary	reject	ok	
 N25-symlink-empty-target	reject	ok	
 N26-pax-global-path-then-empty	reject	ok	
-N27-pax-long-symlink	accept	bad	rejects a case to accept
-N28-pax-long-hardlink	accept	bad	rejects a case to accept
+N27-pax-long-symlink	accept	ok	
+N28-pax-long-hardlink	accept	ok	
 N29-extended-pax-path-before-gnu-long-name	reject	ok	
 N30-name-drive-letter	reject	ok	
 N31-pax-linkpath-not-utf8	reject	ok	
@@ -142,25 +142,25 @@ N38-gnu-long-name-empty	reject	ok
 N39-gnu-long-name-size-without-nul	reject	ok	
 N40-pax-global-linkpath	reject	ok	
 N41-pax-gnu-sparse-name	reject	ok	
-N42-gnu-long-name-dir	accept	bad	rejects a case to accept
-N43-pax-long-dir	accept	bad	rejects a case to accept
-N44-pax-path-name-empty	accept	bad	rejects a case to accept
-N45-gnu-long-name-field-slash	accept	bad	rejects a case to accept
-N46-pax-linkpath-linkname-empty	accept	bad	rejects a case to accept
-N47-gnu-long-link	accept	bad	rejects a case to accept
+N42-gnu-long-name-dir	accept	ok	
+N43-pax-long-dir	accept	ok	
+N44-pax-path-name-empty	accept	ok	
+N45-gnu-long-name-field-slash	accept	ok	
+N46-pax-linkpath-linkname-empty	accept	ok	
+N47-gnu-long-link	accept	ok	
 N48-magic-gnu-version-00	reject	ok	
 N49-name-double-slash	tolerate	minus	
 N50-name-dot-component	tolerate	minus	
 N51-linkname-bytes-after-nul	reject	ok	
 N52-extended-name-dotdot	reject	ok	
 N53-name-dotdot-inside	reject	ok	
-N54-pax-path-not-ascii	accept	bad	rejects a case to accept
-N55-gnu-long-link-and-name	accept	bad	rejects a case to accept
-N56-pax-path-equals-sign	accept	bad	rejects a case to accept
+N54-pax-path-not-ascii	accept	ok	
+N55-gnu-long-link-and-name	accept	ok	
+N56-pax-path-equals-sign	accept	ok	
 N57-ustar-prefix-fills-field	accept	ok	
-N58-ustar-prefix-under-pax	accept	bad	rejects a case to accept
-N59-symlink-target-dotdot-after-symlink	accept	bad	rejects a case to accept
-N60-pax-global-name-directory	accept	bad	rejects a case to accept
+N58-ustar-prefix-under-pax	accept	ok	
+N59-symlink-target-dotdot-after-symlink	accept	ok	
+N60-pax-global-name-directory	accept	ok	
 S01-tree-dir-after-contents	accept	ok	
 S02-tree-duplicate-dir	accept	ok	
 S03-hardlink-missing-target	reject	ok	

@@ -34,7 +34,7 @@ import System.OsPath (OsPath, encodeFS, takeDirectory, (</>))
 import System.OsString (coercionToPlatformTypes)
 import System.OsString.Internal.Types (PosixString (PosixString))
 import System.OsString.Posix qualified as Posix
-import System.Posix.Files (ownerReadMode, ownerWriteMode, unionFileModes)
+import System.Posix.Files.ByteString (createLink, createSymbolicLink, ownerReadMode, ownerWriteMode, unionFileModes)
 import System.Posix.IO.ByteString (closeFd, createFile, fdWrite)
 import System.Posix.Types (Fd)
 
@@ -55,13 +55,20 @@ main = do
 
 writeEntry :: OsPath -> Entry -> IO ()
 writeEntry dest entry =
-  let path = foldl (</>) dest (map segment (entryComponents entry))
+  let inside = foldl (</>) dest . map segment
+      path = inside (entryComponents entry)
    in case entryContent entry of
         Directory -> createDirectoryIfMissing True path
         Regular {regularExecutable = executable, regularBytes = bytes} -> do
           createDirectoryIfMissing True (takeDirectory path)
           writeBytes path bytes
           setPermissions path (filePermissions executable)
+        Symlink target -> do
+          createDirectoryIfMissing True (takeDirectory path)
+          createSymbolicLink target (rawPath path)
+        Hardlink target -> do
+          createDirectoryIfMissing True (takeDirectory path)
+          createLink (rawPath (inside target)) (rawPath path)
 
 -- | One archive path segment, as a single relative path.
 segment :: ByteString -> OsPath
