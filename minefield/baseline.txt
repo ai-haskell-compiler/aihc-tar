@@ -2,11 +2,11 @@
 # name verdict outcome reason
 # outcome: ok plus minus warn bad timeout outside
 # rewrite: MINEFIELD_WRITE_BASELINE=1 cabal test minefield
-F01-number-leading-space	tolerate	minus	
+F01-number-leading-space	tolerate	plus	
 F02-end-data-after	tolerate	minus	
 F03-end-lone-zero-block	reject	ok	
 F04-end-missing	tolerate	minus	
-F05-magic-version-nuls	tolerate	minus	
+F05-magic-version-nuls	tolerate	plus	
 F06-checksum-signed	reject	ok	
 F07-end-archive-after	reject	ok	
 F08-end-truncated-in-member	reject	ok	
@@ -15,11 +15,11 @@ F10-extended-pax-size-before-gnu-long	reject	ok
 F11-magic-odd-version	reject	ok	
 F12-number-size-gap	reject	ok	
 F13-pax-newline-in-path	reject	ok	
-F14-pax-size-disagrees	tolerate	plus	
+F14-pax-size-disagrees	tolerate	minus	
 F15-pax-size-on-dir	reject	ok	
 F16-type-unknown	reject	ok	
 F17-pax-global-comment	accept	ok	
-F18-pax-global-comment-after-members	tolerate	plus	
+F18-pax-global-comment-after-members	tolerate	minus	
 F19-pax-global-between-extended-and-member	reject	ok	
 F20-pax-global-size	reject	ok	
 F21-pax-size-empty	reject	ok	
@@ -33,7 +33,7 @@ F28-pax-newline-in-comment	accept	ok
 F29-number-size-base256-negative	reject	ok	
 F30-number-size-base256-too-large	reject	ok	
 F31-pax-xattr-not-utf8	accept	ok	
-F32-checksum-leading-space	tolerate	minus	
+F32-checksum-leading-space	tolerate	plus	
 F33-size-on-dir	reject	ok	
 F34-size-on-hardlink	reject	ok	
 F35-pax-size-on-hardlink	reject	ok	
@@ -43,8 +43,8 @@ F38-size-on-hardlink-without-pax	reject	ok
 F39-format-pax-after-v7	reject	ok	
 F40-number-size-no-terminator	reject	ok	
 F41-number-size-leading-nul	reject	ok	
-F42-pax-comment-not-utf8	tolerate	plus	
-F43-pax-global-comment-not-utf8	tolerate	plus	
+F42-pax-comment-not-utf8	tolerate	minus	
+F43-pax-global-comment-not-utf8	tolerate	minus	
 F44-pax-global-size-empty	reject	ok	
 F45-type-gnu-sparse	reject	ok	
 F46-pax-size-on-symlink	reject	ok	
@@ -56,7 +56,7 @@ F51-number-size-plus	reject	ok
 F52-type-gnu-volume-label	reject	ok	
 F53-type-gnu-old-long-name	reject	ok	
 F54-format-pax-header-without-magic	reject	ok	
-F55-type-contiguous	tolerate	minus	
+F55-type-contiguous	tolerate	plus	
 F56-number-size-base256	tolerate	minus	
 F57-pax-newline-in-comment-path	accept	ok	
 F58-pax-newline-in-comment-then-size	accept	ok	
@@ -86,7 +86,7 @@ F81-pax-unknown-key	accept	ok
 F82-pax-times	accept	ok	
 F83-size-on-fifo	reject	ok	
 K01-kind-trailing-slash-file	reject	ok	
-K02-linkname-on-file	tolerate	plus	
+K02-linkname-on-file	tolerate	minus	
 K03-symlink-trailing-slash	reject	ok	
 K04-name-empty-with-prefix	reject	ok	
 K05-hardlink-trailing-slash	reject	ok	
@@ -100,7 +100,7 @@ K12-pax-acl	reject	ok
 K13-number-mode-base256	reject	ok	
 K14-file-named-dot	reject	ok	
 K15-file-trailing-dot	reject	ok	
-K16-pax-linkpath-on-file	tolerate	plus	
+K16-pax-linkpath-on-file	tolerate	minus	
 N01-gnu-long-name	accept	ok	
 N02-name-fills-field	accept	ok	
 N03-pax-long-name	accept	ok	
