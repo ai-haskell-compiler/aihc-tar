@@ -4,6 +4,14 @@ Tar archive library.
 
 The library parses a strict POSIX ustar subset: regular files, directories, symlinks and hardlinks, with relative path bytes (ASCII, or UTF-8 when a pax `path` supplies them). It reads pax extended headers (`path`, `linkpath`, `size`), pax global `comment` headers, GNU long names (`L`, `K`) and the old GNU magic. `supply` adds a chunk and `advance` pulls one entry. `readArchive` yields entries lazily. `readEntries` reads a whole archive. `aihc-tar extract` does that before it writes, so a rejection writes nothing.
 
+`Codec.Archive.Tar.Encode.encodeEntries` writes entries as ustar, with pax `path` and `linkpath` records for long or non-ASCII names. It rejects entries the reader would refuse. `readArchiveWith` and `readEntriesWith` take `Limits` (entry count, member size, total size, header body size); the plain functions use `defaultLimits`.
+
+```console
+cabal test properties
+```
+
+The Hedgehog suite checks that encode then read round-trips, that chunking does not change the result, that truncation is rejected, that the limits hold, and that mutated or random archives either fail or yield entries that are safe to extract.
+
 How far extraction has come is the [tar-minefield](https://github.com/haampie/tar-minefield) suite vendored in `minefield/` at the commit in `minefield/REVISION`.
 
 ```console

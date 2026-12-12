@@ -27,7 +27,9 @@ common warnings
 
 library
   import: warnings
-  exposed-modules: Codec.Archive.Tar
+  exposed-modules:
+    Codec.Archive.Tar
+    Codec.Archive.Tar.Encode
   hs-source-dirs: src
   build-depends:
     base >= 4.18 && < 5,
@@ -63,3 +65,17 @@ test-suite minefield
     process,
     time
   build-tool-depends: aihc-tar:aihc-tar
+
+test-suite properties
+  import: warnings
+  type: exitcode-stdio-1.0
+  main-is: Properties.hs
+  hs-source-dirs: test
+  build-depends:
+    base >= 4.18 && < 5,
+    bytestring,
+    containers,
+    directory,
+    hedgehog,
+    text,
+    aihc-tar
