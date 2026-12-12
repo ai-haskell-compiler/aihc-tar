@@ -15,7 +15,9 @@ bug-reports: https://github.com/ai-haskell-compiler/aihc-tar/issues
 category: Codec
 build-type: Simple
 tested-with: GHC == 9.14.2
-extra-doc-files: README.md
+extra-doc-files:
+  CHANGELOG.md
+  README.md
 extra-source-files:
   minefield/LICENSE
   minefield/REVISION
