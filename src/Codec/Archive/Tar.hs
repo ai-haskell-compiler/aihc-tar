@@ -406,7 +406,7 @@ yieldFile st
        in case meta of
             GlobalMeta
               | hasPending cur -> Reject InvalidExtendedHeader
-              | globalCommentsOnly body -> resume noPending
+              | Set.null (dirPaths st) && Set.null (filePaths st) && globalCommentsOnly body -> resume noPending
               | otherwise -> Reject (UnsupportedTypeFlag 103)
             PaxMeta -> case paxRecords body of
               Left err -> Reject err
@@ -473,6 +473,8 @@ paxRecords = go [] noPending
           let value' = BS.drop 1 value
           found' <- case () of
             _
+              | key == C.pack "comment" ->
+                  require (isUtf8 value') InvalidExtendedHeader >> Right found
               | key == path -> Right found {pendingPath = Just value'}
               | key == C.pack "linkpath" -> Right found {pendingLink = Just value'}
               | key == C.pack "size" -> do
@@ -504,6 +506,7 @@ globalCommentsOnly body
             && len > BS.length digits + 1
             && BS.index body (len - 1) == 10
             && BS.isPrefixOf (BS.pack [99, 111, 109, 109, 101, 110, 116, 61]) (BS.drop 1 afterDigits)
+            && isUtf8 (BS.drop (BS.length digits + 9) (BS.take (len - 1) body))
             && globalCommentsOnly (BS.drop len body)
 
 entryFrom :: File -> Entry
@@ -534,13 +537,14 @@ parseHeader pending block = do
   require (stored == headerChecksum block) BadChecksum
   let gnu = slice 257 8 block == gnuMagic
   require (gnu || slice 257 6 block == ustarMagic) UnrecognizedFormat
-  require (gnu || slice 263 2 block == ustarVersion) UnsupportedVersion
+  require (gnu || slice 263 2 block `elem` [ustarVersion, BS.pack [0, 0]]) UnsupportedVersion
   require (gnu || slice 500 12 block == BS.replicate 12 0) NonZeroHeaderPadding
   require (not gnu || BS.all (== 0) (slice 345 155 block)) NonZeroHeaderPadding
   let flag = BS.index block 156
   contentKind <- case flag of
     0 -> Right FileKind
     48 -> Right FileKind -- '0'
+    55 -> Right FileKind -- '7', a contiguous file
     53 -> Right DirectoryKind -- '5'
     103 -> Right (MetaKind GlobalMeta) -- 'g'
     120 -> Right (MetaKind PaxMeta) -- 'x'
@@ -582,6 +586,9 @@ parseMember pend gnu block contentKind = do
     Just path -> do
       require (isUtf8 path) InvalidExtendedHeader
       pathComponents' True pathKind path
+  stored <- parseName LinkName (slice 157 100 block)
+  require (maybe True (== size) (pendingSize pend)) InvalidExtendedHeader
+  require (linkKind || (BS.null stored && not (isJust (pendingLink pend)))) InvalidLinkTarget
   let effective = maybe size id (pendingSize pend)
   case contentKind of
     DirectoryKind
@@ -600,7 +607,6 @@ parseMember pend gnu block contentKind = do
         )
     _ -> do
       require (effective == 0) NonZeroLinkSize
-      stored <- parseName LinkName (slice 157 100 block)
       let target = maybe stored id (pendingLink pend)
       require (not (BS.null target) && isUtf8 target) InvalidLinkTarget
       if contentKind == SymlinkKind
@@ -669,11 +675,13 @@ stripTrailingSlashes bs
   | not (BS.null bs) && BS.last bs == slash = stripTrailingSlashes (BS.init bs)
   | otherwise = bs
 
--- | Octal digits followed by a terminator of only NUL and space.
+-- | Optional leading spaces, as old tars write, then octal digits followed by
+-- a terminator of only NUL and space.
 -- An empty digit run, or a field of digits with no terminator, is invalid.
 parseOctal :: NumericField -> ByteString -> Either Error Integer
-parseOctal field bs =
-  let (digits, rest) = BS.span isOctalDigit bs
+parseOctal field bs0 =
+  let bs = BS.dropWhile (== space) bs0
+      (digits, rest) = BS.span isOctalDigit bs
    in if BS.null digits
         || BS.null rest
         || not (BS.all (\w -> w == 0 || w == space) rest)
