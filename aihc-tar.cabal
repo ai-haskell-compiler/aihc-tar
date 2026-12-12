@@ -1,0 +1,56 @@
+cabal-version: 3.0
+name: aihc-tar
+version: 0.1.0.0
+synopsis: Tar archive library
+description:
+  Extract tar archives.
+  .
+  Conformance is the tar-minefield suite vendored under minefield/.
+license: Unlicense
+license-file: LICENSE
+category: Codec
+build-type: Simple
+tested-with: GHC == 9.12.4
+extra-source-files:
+  minefield/LICENSE
+  minefield/REVISION
+  minefield/baseline.txt
+  minefield/suite/README.md
+  minefield/suite/check.py
+  minefield/suite/archives/*.json
+  minefield/suite/archives/*.tar
+  scripts/update-minefield.sh
+
+common warnings
+  ghc-options: -Wall
+  default-language: GHC2021
+
+library
+  import: warnings
+  exposed-modules: Codec.Archive.Tar
+  hs-source-dirs: src
+  build-depends: base >= 4.18 && < 5
+
+executable aihc-tar
+  import: warnings
+  main-is: Main.hs
+  other-modules: Paths_aihc_tar
+  autogen-modules: Paths_aihc_tar
+  hs-source-dirs: app
+  build-depends:
+    base >= 4.18 && < 5,
+    aihc-tar
+
+test-suite minefield
+  import: warnings
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+  hs-source-dirs: test
+  build-depends:
+    base >= 4.18 && < 5,
+    containers,
+    directory,
+    filepath,
+    process,
+    time
+  build-tool-depends: aihc-tar:aihc-tar
