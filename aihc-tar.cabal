@@ -1,0 +1,33 @@
+cabal-version:   2.4
+name:            aihc-tar
+version:         0.0.1
+synopsis:        Minimal tar archive library
+category:        Codec
+license:         Unlicense
+license-file:    LICENSE
+build-type:      Simple
+extra-doc-files: README.md
+
+common ghc-options
+    ghc-options: -Wall -Widentities
+
+library
+    import:           ghc-options
+    exposed-modules:  Codec.Archive.Tar
+    build-depends:
+        base >=4.14 && <5,
+        bytestring >=0.10 && <0.13
+
+    hs-source-dirs:   src
+    default-language: Haskell2010
+
+test-suite aihc-tar-test
+    import:           ghc-options
+    default-language: Haskell2010
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Main.hs
+    build-depends:
+        base >=4.14 && <5,
+        bytestring >=0.10 && <0.13,
+        aihc-tar
