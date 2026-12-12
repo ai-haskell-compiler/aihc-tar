@@ -1,4 +1,4 @@
--- | Write the strict ustar subset that "Codec.Archive.Tar" reads.
+-- | Write the strict ustar subset that "Codec.Archive.Tar.Decode" reads.
 --
 -- Paths that fit the ustar @name@ and @prefix@ fields are written there.
 -- Anything else (a longer path, non-ASCII bytes, a long link target) goes in
@@ -15,7 +15,7 @@ module Codec.Archive.Tar.Encode
   )
 where
 
-import Codec.Archive.Tar (Content (..), Entry (..))
+import Codec.Archive.Tar.Types (Content (..), Entry (..))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as C
