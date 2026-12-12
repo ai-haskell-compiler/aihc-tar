@@ -3,7 +3,7 @@ name: aihc-tar
 version: 0.1.0.0
 synopsis: Tar archive library
 description:
-  Extract tar archives.
+  A strict tar archive reader and encoder.
   .
   Conformance is the tar-minefield suite vendored under minefield/.
 license: Unlicense
@@ -20,6 +20,11 @@ extra-source-files:
   minefield/suite/archives/*.json
   minefield/suite/archives/*.tar
   scripts/update-minefield.sh
+
+flag extractor
+  description: Build the test extractor that the minefield suite drives. Not for installation.
+  default: False
+  manual: True
 
 common warnings
   ghc-options: -Wall
@@ -39,6 +44,8 @@ library
 
 executable aihc-tar
   import: warnings
+  if !flag(extractor)
+    buildable: False
   main-is: Main.hs
   other-modules: Paths_aihc_tar
   autogen-modules: Paths_aihc_tar
@@ -54,6 +61,8 @@ executable aihc-tar
 
 test-suite minefield
   import: warnings
+  if !flag(extractor)
+    buildable: False
   type: exitcode-stdio-1.0
   main-is: Main.hs
   hs-source-dirs: test
