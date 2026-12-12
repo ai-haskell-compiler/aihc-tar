@@ -227,8 +227,9 @@ headerLimit = property $ do
   bytes <- evalEither (either (Left . show) Right (encodeEntries entries))
   let result = readEntriesWith defaultLimits {maxHeaderBodySize = limit} (LBS.toStrict bytes)
   -- A segment over 100 bytes cannot be split, so it needs a pax record:
-  -- three length digits, " path=", the path and a newline.
-  if len + 10 > limit
+  -- three length digits, " path=", the path with its directory slash and a
+  -- newline.
+  if len + 11 > limit
     then result === Left (LimitExceeded HeaderBodySize)
     else result === Right entries
 

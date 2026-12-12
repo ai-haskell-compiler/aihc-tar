@@ -1,6 +1,3 @@
 packages: .
 
 test-show-details: direct
-
-package aihc-tar
-  flags: +extractor

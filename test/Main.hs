@@ -12,8 +12,9 @@ import Data.Char (isSpace)
 import Data.List (intercalate, isInfixOf, isPrefixOf, nub, sort, stripPrefix)
 import Data.Map.Strict qualified as Map
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
+import Extract (extractMain)
 import System.Directory (doesFileExist, findExecutable, getCurrentDirectory, renameFile)
-import System.Environment (getEnvironment, lookupEnv)
+import System.Environment (getArgs, getEnvironment, getExecutablePath, lookupEnv)
 import System.Exit (ExitCode (..), die)
 import System.FilePath (takeDirectory, (</>))
 import System.IO (BufferMode (..), Handle, hGetContents, hPutStrLn, hSetBuffering, stderr, stdout)
@@ -70,22 +71,28 @@ data Acc = Acc
 
 main :: IO ()
 main = do
+  args <- getArgs
+  case args of
+    "extract" : rest -> extractMain rest
+    _ -> score
+
+score :: IO ()
+score = do
   hSetBuffering stdout LineBuffering
   hSetBuffering stderr LineBuffering
   case selfTest of
     Left err -> die ("parser self-test failed: " ++ err)
     Right () -> pure ()
-  root <- findRoot
+  exe <- getExecutablePath
+  root <- findRoot exe
   let suite = root </> "minefield" </> "suite"
       revision = root </> "minefield" </> "REVISION"
       baseline = root </> "minefield" </> "baseline.txt"
   commit <- readCommit revision
-  exe <- findTool "aihc-tar" "build the aihc-tar executable"
   python <- findTool "python3" "python3 is required to run suite/check.py"
-  version <- readVersion exe
   writeBaseline <- (== Just "1") <$> lookupEnv "MINEFIELD_WRITE_BASELINE"
   verbose <- (== Just "1") <$> lookupEnv "MINEFIELD_VERBOSE"
-  putStrLn ("extractor " ++ exe ++ " (" ++ version ++ ")")
+  putStrLn ("extractor " ++ exe)
   putStrLn ("suite " ++ commit)
   started <- getCurrentTime
   (code, out, err) <- runChecker python suite exe
@@ -113,11 +120,10 @@ explain err msg
   | null err = msg
   | otherwise = msg ++ "\n" ++ err
 
-findRoot :: IO FilePath
-findRoot = do
+findRoot :: FilePath -> IO FilePath
+findRoot exe = do
   cwd <- getCurrentDirectory
-  exe <- findExecutable "aihc-tar"
-  let starts = cwd : maybe [] (\path -> [takeDirectory path]) exe
+  let starts = [cwd, takeDirectory exe]
   search starts
   where
     search [] = die "cannot find minefield/suite/check.py; run cabal test from the package"
@@ -137,13 +143,6 @@ findTool :: String -> String -> IO FilePath
 findTool name hint = do
   found <- findExecutable name
   maybe (die (name ++ " was not found on PATH. " ++ hint)) pure found
-
-readVersion :: FilePath -> IO String
-readVersion exe = do
-  (code, out, err) <- readProcess exe ["--version"] ""
-  case code of
-    ExitSuccess -> pure (unwords (words out))
-    ExitFailure n -> die (exe ++ " --version exited " ++ show n ++ ": " ++ err)
 
 -- | Local 'readProcess' that keeps the exit code instead of throwing.
 readProcess :: FilePath -> [String] -> String -> IO (ExitCode, String, String)
