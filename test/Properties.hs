@@ -41,6 +41,7 @@ main = do
             ("truncation is rejected", truncation),
             ("encoder rejects unwritable entries", encoderRejects),
             ("entry limit", entryLimit),
+            ("duplicates are opt-in", duplicates),
             ("member size limit", memberLimit),
             ("header body limit", headerLimit),
             ("mutated archives are safe", mutated corpus),
@@ -193,6 +194,17 @@ entryLimit = property $ do
   if length entries <= limit
     then result === Right entries
     else result === Left (LimitExceeded EntryCount)
+
+duplicates :: Property
+duplicates = property $ do
+  entries <- forAll genEntries
+  let repeated = entries ++ entries
+  bytes <- evalEither (either (Left . show) Right (encodeEntries repeated))
+  let strict = LBS.toStrict bytes
+  readEntriesWith defaultLimits {allowDuplicates = True} strict === Right repeated
+  if all (\e -> entryContent e == Directory) entries
+    then readEntries strict === Right repeated
+    else assert (either (const True) (const False) (readEntries strict))
 
 memberLimit :: Property
 memberLimit = property $ do

@@ -78,7 +78,11 @@ data Limits = Limits
     -- | The declared bodies of all regular files together, in bytes.
     maxTotalSize :: Int,
     -- | The body of one pax or GNU extended header, in bytes.
-    maxHeaderBodySize :: Int
+    maxHeaderBodySize :: Int,
+    -- | Skip the path checks, so paths may repeat and nest freely, as in an
+    -- append-only log. Entries come out in archive order and are not safe to
+    -- extract blindly.
+    allowDuplicates :: Bool
   }
   deriving (Eq, Show)
 
@@ -90,7 +94,8 @@ defaultLimits =
     { maxEntries = 1000000,
       maxMemberSize = 4 * 1024 ^ (3 :: Int),
       maxTotalSize = 16 * 1024 ^ (3 :: Int),
-      maxHeaderBodySize = 1024 * 1024
+      maxHeaderBodySize = 1024 * 1024,
+      allowDuplicates = False
     }
 
 -- | Why reading an archive stopped.
@@ -817,6 +822,7 @@ joined = BS.intercalate (BS.singleton slash)
 -- a path or be a prefix of one, and nothing may be created under a file.
 observe :: ByteString -> Bool -> State -> Either Error State
 observe path directory st
+  | allowDuplicates (limits st) = Right st
   | Set.member path (filePaths st) = Left DuplicatePath
   | Set.member path (dirPaths st) && not directory = Left DuplicatePath
   | extendsFile path (filePaths st) = Left FilePathPrefix
