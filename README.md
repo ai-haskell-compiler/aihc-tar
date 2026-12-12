@@ -2,7 +2,7 @@
 
 Tar archive library.
 
-The library parses a strict POSIX ustar subset in memory: regular files and directories, with relative ASCII path bytes. `aihc-tar extract` writes those entries under the destination. A rejected archive leaves the destination untouched.
+The library parses a strict POSIX ustar subset: regular files and directories, with relative ASCII path bytes. `start`, `feed`, and `finish` read an archive one chunk at a time, and `readArchive` yields entries lazily. `readEntries` reads a whole archive. `aihc-tar extract` does that before it writes, so a rejection writes nothing.
 
 How far extraction has come is the [tar-minefield](https://github.com/haampie/tar-minefield) suite vendored in `minefield/` at the commit in `minefield/REVISION`.
 
