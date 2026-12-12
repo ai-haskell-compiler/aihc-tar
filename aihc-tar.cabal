@@ -30,11 +30,6 @@ source-repository head
   type: git
   location: https://github.com/ai-haskell-compiler/aihc-tar
 
-flag extractor
-  description: Build the test extractor that the minefield suite drives. Not for installation.
-  default: False
-  manual: True
-
 common warnings
   ghc-options: -Wall
   default-language: GHC2021
@@ -51,38 +46,23 @@ library
     containers >= 0.6 && < 0.9,
     text >= 2.0 && < 2.2
 
-executable aihc-tar
-  import: warnings
-  if !flag(extractor)
-    buildable: False
-  main-is: Main.hs
-  other-modules: Paths_aihc_tar
-  autogen-modules: Paths_aihc_tar
-  hs-source-dirs: app
-  build-depends:
-    base >= 4.18 && < 5,
-    bytestring,
-    directory,
-    filepath,
-    os-string,
-    unix,
-    aihc-tar
-
 test-suite minefield
   import: warnings
-  if !flag(extractor)
-    buildable: False
   type: exitcode-stdio-1.0
   main-is: Main.hs
+  other-modules: Extract
   hs-source-dirs: test
   build-depends:
     base >= 4.18 && < 5,
+    bytestring,
     containers,
     directory,
     filepath,
+    os-string,
     process,
-    time
-  build-tool-depends: aihc-tar:aihc-tar
+    time,
+    unix,
+    aihc-tar
 
 test-suite properties
   import: warnings

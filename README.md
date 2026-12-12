@@ -2,7 +2,7 @@
 
 Tar archive library.
 
-The library parses a strict POSIX ustar subset: regular files, directories, symlinks and hardlinks, with relative path bytes (ASCII, or UTF-8 when a pax `path` supplies them). It reads pax extended headers (`path`, `linkpath`, `size`), pax global `comment` headers, GNU long names (`L`, `K`) and the old GNU magic. `supply` adds a chunk and `advance` pulls one entry. `readArchive` yields entries lazily. `readEntries` reads a whole archive. The `extractor` flag builds `aihc-tar extract`, a small program for the minefield suite that reads a whole archive before it writes, so a rejection writes nothing. It is off by default, on in `cabal.project`, and not meant for installation.
+The library parses a strict POSIX ustar subset: regular files, directories, symlinks and hardlinks, with relative path bytes (ASCII, or UTF-8 when a pax `path` supplies them). It reads pax extended headers (`path`, `linkpath`, `size`), pax global `comment` headers, GNU long names (`L`, `K`) and the old GNU magic. `supply` adds a chunk and `advance` pulls one entry. `readArchive` yields entries lazily. `readEntries` reads a whole archive. The minefield test suite includes a small extractor, in `test/Extract.hs`, which it runs as a subprocess. It reads a whole archive before it writes, so a rejection writes nothing. The package ships only the library.
 
 `Codec.Archive.Tar.Encode.encodeEntries` writes entries as ustar, with pax `path` and `linkpath` records for long or non-ASCII names. It rejects entries the reader would refuse. `readArchiveWith` and `readEntriesWith` take `Limits` (entry count, member size, total size, header body size); the plain functions use `defaultLimits`. Paths may not repeat by default. For append-only logs such as Hackage's `01-index.tar`, set `allowDuplicates = True` (and raise `maxEntries` if needed). The reader then skips its path checks and yields entries in order, so keep it away from extraction.
 
@@ -47,6 +47,3 @@ MINEFIELD_WRITE_BASELINE=1 cabal test minefield
 
 The checker extracts each archive in a temporary directory. Some cases escape that directory in a lenient extractor. It looks for those writes, including `/tmp/tar-minefield-absolute`.
 
-```console
-cabal run aihc-tar -- extract ARCHIVE -C DEST
-```
