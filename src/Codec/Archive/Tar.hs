@@ -1,9 +1,9 @@
 -- | Read a strict subset of ustar archives.
 --
--- Reading is pure. 'feed' and 'finish' are the state machine: pass chunks
--- in, get entries out, and signal the end of input. 'readArchive' drives
--- that machine over a lazy bytestring. 'readEntries' reads one complete
--- archive. Writing entries onto a filesystem is left to the caller.
+-- Reading is pure. 'supply' adds bytes and 'advance' takes one step: wait,
+-- yield one entry, or reject. 'readArchive' drives that machine over a lazy
+-- bytestring. 'readEntries' reads one complete archive. Writing entries
+-- onto a filesystem is left to the caller.
 module Codec.Archive.Tar
   ( Error (..),
     NumericField (..),
@@ -11,8 +11,10 @@ module Codec.Archive.Tar
     Entry (..),
     Content (..),
     State,
+    Step (..),
     start,
-    feed,
+    supply,
+    advance,
     finish,
     Archive (..),
     readArchive,
@@ -23,7 +25,10 @@ where
 import Data.Bits ((.&.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
+import Data.ByteString.Builder (Builder, byteString, toLazyByteString)
 import Data.ByteString.Lazy qualified as LBS
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Word (Word8)
 
 -- | A header field stored as an octal number.
@@ -123,69 +128,79 @@ data Content
   | Directory
   deriving (Eq, Show)
 
--- | Reader state. Begin with 'start'.
+-- | Reader state. Begin with 'start', add bytes with 'supply', and pull
+-- with 'advance'.
 data State = State
-  { phase :: Phase,
-    buffer :: ByteString,
-    seen :: [Seen]
+  { mode :: Mode,
+    input :: ByteString,
+    file :: File,
+    dirPaths :: Set ByteString,
+    filePaths :: Set ByteString
   }
 
--- | What the machine is waiting for.
+-- | What the machine is doing.
 --
--- 'AwaitHeader' collects the next 512-byte block. A zero block moves to
--- 'AwaitEnd'; another zero block moves to 'Complete'. A file header moves
--- through 'NeedContent' and then 'NeedPad' before the entry is yielded.
-data Phase
-  = AwaitHeader
-  | NeedContent !FileMeta [ByteString] !Int !Int
-  | NeedPad !FileMeta [ByteString] !Int
-  | AwaitEnd
-  | Complete
+-- 'Header' and 'EndBlock' each want 512 bytes. 'Content' saves a file body
+-- and 'Padding' discards the block padding after it. 'Done' is the end
+-- marker.
+data Mode
+  = Header
+  | Content
+  | Padding
+  | EndBlock
+  | Done
 
-data FileMeta = FileMeta
-  { fileComponents :: [ByteString],
-    fileExecutable :: Bool
+-- | The file whose body is still arriving. Ignored in every other mode.
+data File = File
+  { filePath :: ByteString,
+    fileExecutable :: Bool,
+    fileBody :: Builder,
+    fileLeft :: Int,
+    filePad :: Int
   }
 
-data Seen = Seen [ByteString] Bool
+-- | One step of the machine.
+data Step
+  = -- | More input is required.
+    Wait State
+  | -- | One finished entry. 'advance' again to continue.
+    Yield Entry State
+  | -- | The archive is rejected and the machine has stopped.
+    Reject Error
 
-data Progress
-  = NeedMore State
-  | Yield Entry State
-  | Continue State
-
--- | The initial state. It is waiting for a header.
+-- | Waiting for the first header.
 start :: State
-start = State AwaitHeader BS.empty []
+start = State Header BS.empty blank Set.empty Set.empty
 
--- | Feed the next chunk.
---
--- Completed entries come out in archive order. When this chunk fails, the
--- entries completed earlier in the chunk are returned with the error, and
--- the machine stops. An empty chunk is not the end of input. Call 'finish'
--- for that.
-feed :: State -> ByteString -> ([Entry], Either Error State)
-feed st chunk = consume st {buffer = buffer st <> chunk} []
-  where
-    consume cur acc = case step cur of
-      Left err -> (reverse acc, Left err)
-      Right (NeedMore cur') -> (reverse acc, Right cur')
-      Right (Yield entry cur') -> consume cur' (entry : acc)
-      Right (Continue cur') -> consume cur' acc
+blank :: File
+blank = File BS.empty False mempty 0 0
+
+-- | Append a chunk to the unconsumed input.
+supply :: State -> ByteString -> State
+supply st chunk = st {input = input st <> chunk}
+
+-- | Take one step. A step yields at most one entry.
+advance :: State -> Step
+advance st = case mode st of
+  Header -> header st
+  Content -> content st
+  Padding -> padding st
+  EndBlock -> endBlock st
+  Done -> done st
 
 -- | End of input.
 --
--- Succeeds only after the two zero blocks that end an archive, with nothing
--- left over and nothing still owed to a member.
+-- Call this only after 'advance' has returned 'Wait'. It succeeds once the
+-- two zero blocks that end an archive have been seen.
 finish :: State -> Either Error ()
-finish State {phase = AwaitHeader, buffer}
-  | BS.null buffer = Left MissingEndMarker
+finish State {mode = Header, input}
+  | BS.null input = Left MissingEndMarker
   | otherwise = Left TruncatedHeader
-finish State {phase = NeedContent {}} = Left TruncatedBody
-finish State {phase = NeedPad {}} = Left TruncatedBody
-finish State {phase = AwaitEnd} = Left LoneZeroBlock
-finish State {phase = Complete, buffer}
-  | BS.null buffer = Right ()
+finish State {mode = Content} = Left TruncatedBody
+finish State {mode = Padding} = Left TruncatedBody
+finish State {mode = EndBlock} = Left LoneZeroBlock
+finish State {mode = Done, input}
+  | BS.null input = Right ()
   | otherwise = Left TrailingBytes
 
 -- | A lazy reading of an archive.
@@ -204,159 +219,174 @@ readArchive = go start . LBS.toChunks
     go st [] = case finish st of
       Left err -> Failed err
       Right () -> End
-    go st (chunk : chunks) = case feed st chunk of
-      (entries, Right st') -> emit entries (go st' chunks)
-      (entries, Left err) -> emit entries (Failed err)
-    emit [] rest = rest
-    emit (entry : entries) rest = Next entry (emit entries rest)
+    go st (chunk : chunks) = drain (supply st chunk) chunks
+    drain st chunks = case advance st of
+      Wait st' -> go st' chunks
+      Yield entry st' -> Next entry (drain st' chunks)
+      Reject err -> Failed err
 
 -- | Read one complete archive.
 --
--- This feeds the bytes as a single chunk and then finishes. An error
--- yields no entries.
+-- An error yields no entries.
 readEntries :: ByteString -> Either Error [Entry]
-readEntries bs = case feed start bs of
-  (entries, Right st) -> case finish st of
-    Right () -> Right entries
-    Left err -> Left err
-  (_, Left err) -> Left err
+readEntries bs = collect (readArchive (LBS.fromStrict bs)) []
+  where
+    collect (Next entry rest) acc = collect rest (entry : acc)
+    collect End acc = Right (reverse acc)
+    collect (Failed err) _ = Left err
 
 -- | The archive must be POSIX ustar, end with two zero blocks and nothing
 -- after them, and contain only regular files and directories. Each path
 -- segment is relative ASCII without @.@, @..@, a backslash, or a colon. A
 -- regular file's path is not a prefix of another member. Anything else is
 -- an 'Error'.
-step :: State -> Either Error Progress
-step st@State {phase = AwaitHeader, buffer = buf}
-  | BS.length buf < blockSize = Right (NeedMore st)
-  | isZeroBlock (BS.take blockSize buf) =
-      Right (Continue st {phase = AwaitEnd, buffer = BS.drop blockSize buf})
-  | otherwise = do
-      parsed <- parseHeader (BS.take blockSize buf)
-      let rest = BS.drop blockSize buf
-      case parsed of
-        DirectoryHeader entry -> accept st entry rest
-        FileHeader meta contentLen padLen ->
-          takeContent st meta [] contentLen padLen rest
-step st@State {phase = NeedContent meta chunks still pad, buffer = buf} =
-  takeContent st meta chunks still pad buf
-step st@State {phase = NeedPad meta chunks pad, buffer = buf} =
-  takePad st meta chunks pad buf
-step st@State {phase = AwaitEnd, buffer = buf}
-  | BS.length buf < blockSize = Right (NeedMore st)
-  | isZeroBlock (BS.take blockSize buf) =
-      let rest = BS.drop blockSize buf
-       in if BS.null rest
-            then Right (Continue st {phase = Complete, buffer = rest})
-            else Left TrailingBytes
-  | otherwise = Left MemberAfterZeroBlock
-step st@State {phase = Complete, buffer = buf}
-  | BS.null buf = Right (NeedMore st)
-  | otherwise = Left TrailingBytes
+header :: State -> Step
+header st
+  | BS.length (input st) < blockSize = Wait st
+  | isZeroBlock (BS.take blockSize (input st)) =
+      advance st {mode = EndBlock, input = BS.drop blockSize (input st)}
+  | otherwise = case parseHeader (BS.take blockSize (input st)) of
+      Left err -> Reject err
+      Right parsed ->
+        let rest = BS.drop blockSize (input st)
+         in case parsed of
+              DirectoryHeader components ->
+                case observe (joined components) True st of
+                  Left err -> Reject err
+                  Right st' -> Yield (Entry components Directory) st' {input = rest}
+              FileHeader components executable contentLen padLen ->
+                openFile
+                  st {input = rest}
+                  (joined components)
+                  executable
+                  contentLen
+                  padLen
 
-takeContent ::
-  State ->
-  FileMeta ->
-  [ByteString] ->
-  Int ->
-  Int ->
-  ByteString ->
-  Either Error Progress
-takeContent st meta chunks still pad buf
-  | still == 0 = takePad st meta chunks pad buf
-  | otherwise =
-      let (now, rest) = BS.splitAt still buf
-          still' = still - BS.length now
-          chunks' = consChunk now chunks
-       in if still' > 0
-            then
-              Right
-                ( NeedMore
-                    st
-                      { phase = NeedContent meta chunks' still' pad,
-                        buffer = rest
-                      }
-                )
-            else takePad st meta chunks' pad rest
+content :: State -> Step
+content st =
+  let cur = file st
+      (now, rest) = BS.splitAt (fileLeft cur) (input st)
+      left = fileLeft cur - BS.length now
+      cur' =
+        cur
+          { fileBody = fileBody cur <> byteString now,
+            fileLeft = left
+          }
+      st' = st {input = rest, file = cur'}
+   in if left > 0
+        then Wait st'
+        else if filePad cur' > 0
+          then advance st' {mode = Padding}
+          else yieldFile st'
 
-takePad ::
-  State ->
-  FileMeta ->
-  [ByteString] ->
-  Int ->
-  ByteString ->
-  Either Error Progress
-takePad st meta chunks pad buf
-  | pad == 0 = emitFile st meta chunks buf
-  | BS.length buf < pad =
-      Right
-        ( NeedMore
+padding :: State -> Step
+padding st =
+  let cur = file st
+      have = BS.length (input st)
+   in if have < filePad cur
+        then
+          Wait
             st
-              { phase = NeedPad meta chunks (pad - BS.length buf),
-                buffer = BS.empty
+              { input = BS.empty,
+                file = cur {filePad = filePad cur - have}
               }
-        )
-  | otherwise = emitFile st meta chunks (BS.drop pad buf)
+        else
+          yieldFile
+            st
+              { input = BS.drop (filePad cur) (input st),
+                file = cur {filePad = 0}
+              }
 
-emitFile :: State -> FileMeta -> [ByteString] -> ByteString -> Either Error Progress
-emitFile st meta chunks buf =
-  let entry =
-        Entry
-          { entryComponents = fileComponents meta,
-            entryContent =
-              Regular
-                { regularExecutable = fileExecutable meta,
-                  regularBytes = BS.concat (reverse chunks)
+endBlock :: State -> Step
+endBlock st
+  | BS.length (input st) < blockSize = Wait st
+  | isZeroBlock (BS.take blockSize (input st)) =
+      let rest = BS.drop blockSize (input st)
+       in if BS.null rest
+            then Wait st {mode = Done, input = rest}
+            else Reject TrailingBytes
+  | otherwise = Reject MemberAfterZeroBlock
+
+done :: State -> Step
+done st
+  | BS.null (input st) = Wait st
+  | otherwise = Reject TrailingBytes
+
+openFile :: State -> ByteString -> Bool -> Int -> Int -> Step
+openFile st path executable contentLen padLen =
+  let st' =
+        st
+          { file =
+              File
+                { filePath = path,
+                  fileExecutable = executable,
+                  fileBody = mempty,
+                  fileLeft = contentLen,
+                  filePad = padLen
                 }
           }
-   in accept st entry buf
+   in if contentLen > 0
+        then advance st' {mode = Content}
+        else if padLen > 0
+          then advance st' {mode = Padding}
+          else yieldFile st'
 
-accept :: State -> Entry -> ByteString -> Either Error Progress
-accept st entry buf = do
-  seen' <- notice (seen st) entry
-  Right (Yield entry st {phase = AwaitHeader, buffer = buf, seen = seen'})
+yieldFile :: State -> Step
+yieldFile st =
+  case observe (filePath (file st)) False st of
+    Left err -> Reject err
+    Right st' ->
+      Yield (entryFrom (file st)) st' {mode = Header, file = blank}
+
+entryFrom :: File -> Entry
+entryFrom cur =
+  Entry
+    { entryComponents = BS.split slash (filePath cur),
+      entryContent =
+        Regular
+          { regularExecutable = fileExecutable cur,
+            regularBytes = LBS.toStrict (toLazyByteString (fileBody cur))
+          }
+    }
 
 data Header
-  = DirectoryHeader Entry
-  | FileHeader FileMeta Int Int
+  = DirectoryHeader [ByteString]
+  | FileHeader [ByteString] Bool Int Int
 
 parseHeader :: ByteString -> Either Error Header
-parseHeader header = do
-  stored <- parseOctal Checksum (slice 148 8 header)
-  require (stored == headerChecksum header) BadChecksum
-  require (slice 257 6 header == ustarMagic) UnrecognizedFormat
-  require (slice 263 2 header == ustarVersion) UnsupportedVersion
-  require (slice 500 12 header == BS.replicate 12 0) NonZeroHeaderPadding
-  let flag = BS.index header 156
+parseHeader block = do
+  stored <- parseOctal Checksum (slice 148 8 block)
+  require (stored == headerChecksum block) BadChecksum
+  require (slice 257 6 block == ustarMagic) UnrecognizedFormat
+  require (slice 263 2 block == ustarVersion) UnsupportedVersion
+  require (slice 500 12 block == BS.replicate 12 0) NonZeroHeaderPadding
+  let flag = BS.index block 156
   contentKind <- case flag of
     0 -> Right FileKind
     48 -> Right FileKind -- '0'
     53 -> Right DirectoryKind -- '5'
     other -> Left (UnsupportedTypeFlag other)
-  mode <- parseOctal Mode (slice 100 8 header)
-  _uid <- parseOctal UserId (slice 108 8 header)
-  _gid <- parseOctal GroupId (slice 116 8 header)
-  size <- parseOctal Size (slice 124 12 header)
-  _mtime <- parseOctal ModificationTime (slice 136 12 header)
-  _major <- parseOctal DeviceMajor (slice 329 8 header)
-  _minor <- parseOctal DeviceMinor (slice 337 8 header)
-  name <- parseName Name (slice 0 100 header)
-  prefix <- parseName Prefix (slice 345 155 header)
+  mode <- parseOctal Mode (slice 100 8 block)
+  _uid <- parseOctal UserId (slice 108 8 block)
+  _gid <- parseOctal GroupId (slice 116 8 block)
+  size <- parseOctal Size (slice 124 12 block)
+  _mtime <- parseOctal ModificationTime (slice 136 12 block)
+  _major <- parseOctal DeviceMajor (slice 329 8 block)
+  _minor <- parseOctal DeviceMinor (slice 337 8 block)
+  name <- parseName Name (slice 0 100 block)
+  prefix <- parseName Prefix (slice 345 155 block)
   components <- entryPath contentKind prefix name
   case contentKind of
     DirectoryKind
       | size /= 0 -> Left NonZeroDirectorySize
-      | otherwise -> Right (DirectoryHeader (Entry components Directory))
+      | otherwise -> Right (DirectoryHeader components)
     FileKind -> do
       contentLen <- fitInt Size size
       padded <- fitInt Size (((size + 511) `div` 512) * 512)
       Right
         ( FileHeader
-            ( FileMeta
-                { fileComponents = components,
-                  fileExecutable = mode .&. 0o100 /= 0
-                }
-            )
+            components
+            (mode .&. 0o100 /= 0)
             contentLen
             (padded - contentLen)
         )
@@ -424,10 +454,10 @@ fitInt field n
   | otherwise = Right (fromInteger n)
 
 headerChecksum :: ByteString -> Integer
-headerChecksum header =
-  sumBytes (BS.take 148 header)
+headerChecksum block =
+  sumBytes (BS.take 148 block)
     + 8 * fromIntegral space
-    + sumBytes (BS.drop 156 header)
+    + sumBytes (BS.drop 156 block)
 
 sumBytes :: ByteString -> Integer
 sumBytes = BS.foldl' (\n w -> n + fromIntegral w) 0
@@ -437,41 +467,40 @@ parseName field bs =
   case BS.elemIndex 0 bs of
     Nothing -> Right bs
     Just i ->
-      let padding = BS.drop (i + 1) bs
-       in if BS.all (== 0) padding
+      let after = BS.drop (i + 1) bs
+       in if BS.all (== 0) after
             then Right (BS.take i bs)
             else Left (JunkAfterNul field)
 
-notice :: [Seen] -> Entry -> Either Error [Seen]
-notice seen entry = do
-  let item = Seen (entryComponents entry) (isFile entry)
-  mapM_ (clash item) seen
-  Right (item : seen)
+joined :: [ByteString] -> ByteString
+joined = BS.intercalate (BS.singleton slash)
 
-clash :: Seen -> Seen -> Either Error ()
-clash (Seen compsA fileA) (Seen compsB fileB)
-  | compsA == compsB =
-      if not fileA && not fileB then Right () else Left DuplicatePath
-  | fileA && strictPrefix compsA compsB = Left FilePathPrefix
-  | fileB && strictPrefix compsB compsA = Left FilePathPrefix
-  | otherwise = Right ()
+-- | Remember a path. A repeated directory is allowed. A file may not repeat
+-- a path or be a prefix of one, and nothing may be created under a file.
+observe :: ByteString -> Bool -> State -> Either Error State
+observe path directory st
+  | Set.member path (filePaths st) = Left DuplicatePath
+  | Set.member path (dirPaths st) && not directory = Left DuplicatePath
+  | extendsFile path (filePaths st) = Left FilePathPrefix
+  | directory = Right st {dirPaths = Set.insert path (dirPaths st)}
+  | covers path st = Left FilePathPrefix
+  | otherwise = Right st {filePaths = Set.insert path (filePaths st)}
 
-isFile :: Entry -> Bool
-isFile entry = case entryContent entry of
-  Regular {} -> True
-  Directory -> False
+extendsFile :: ByteString -> Set ByteString -> Bool
+extendsFile path =
+  Set.foldr (\other found -> childOf other path || found) False
 
-strictPrefix :: [ByteString] -> [ByteString] -> Bool
-strictPrefix xs ys = length xs < length ys && xs == take (length xs) ys
+covers :: ByteString -> State -> Bool
+covers path st = hit (filePaths st) || hit (dirPaths st)
+  where
+    hit = Set.foldr (\other found -> childOf path other || found) False
+
+childOf :: ByteString -> ByteString -> Bool
+childOf parent path = BS.isPrefixOf (parent <> BS.singleton slash) path
 
 require :: Bool -> Error -> Either Error ()
 require True _ = Right ()
 require False err = Left err
-
-consChunk :: ByteString -> [ByteString] -> [ByteString]
-consChunk now chunks
-  | BS.null now = chunks
-  | otherwise = now : chunks
 
 isOctalDigit :: Word8 -> Bool
 isOctalDigit w = w >= 48 && w <= 55
