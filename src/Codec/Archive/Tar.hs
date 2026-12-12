@@ -6,6 +6,9 @@
 -- onto a filesystem is left to the caller.
 module Codec.Archive.Tar
   ( Error (..),
+    Limit (..),
+    Limits (..),
+    defaultLimits,
     NumericField (..),
     NameField (..),
     Entry (..),
@@ -13,12 +16,15 @@ module Codec.Archive.Tar
     State,
     Step (..),
     start,
+    startWith,
     supply,
     advance,
     finish,
     Archive (..),
     readArchive,
     readEntries,
+    readEntriesWith,
+    readArchiveWith,
   )
 where
 
@@ -55,6 +61,38 @@ data NameField
   | LinkName
   deriving (Eq, Show)
 
+-- | Which resource limit an archive went over.
+data Limit
+  = EntryCount
+  | MemberSize
+  | TotalSize
+  | HeaderBodySize
+  deriving (Eq, Show)
+
+-- | Bounds on what one archive may ask of the reader.
+data Limits = Limits
+  { -- | Members, including links and directories.
+    maxEntries :: Int,
+    -- | The declared body of one regular file, in bytes.
+    maxMemberSize :: Int,
+    -- | The declared bodies of all regular files together, in bytes.
+    maxTotalSize :: Int,
+    -- | The body of one pax or GNU extended header, in bytes.
+    maxHeaderBodySize :: Int
+  }
+  deriving (Eq, Show)
+
+-- | One million members, 4 GiB per file, 16 GiB in all, 1 MiB of extended
+-- header.
+defaultLimits :: Limits
+defaultLimits =
+  Limits
+    { maxEntries = 1000000,
+      maxMemberSize = 4 * 1024 ^ (3 :: Int),
+      maxTotalSize = 16 * 1024 ^ (3 :: Int),
+      maxHeaderBodySize = 1024 * 1024
+    }
+
 -- | Why reading an archive stopped.
 data Error
   = -- | Fewer than 512 bytes were left where a header was required.
@@ -84,6 +122,8 @@ data Error
     -- destination, or a hardlink does not name an earlier regular file with
     -- the same mode.
     InvalidLinkTarget
+  | -- | A resource limit was exceeded.
+    LimitExceeded Limit
   | -- | The type flag is not a supported member type.
     UnsupportedTypeFlag Word8
   | -- | The magic is not the POSIX @ustar\\0@ magic.
@@ -106,6 +146,8 @@ data Error
     ParentPathComponent
   | -- | A path byte is outside ASCII.
     NonAsciiPath
+  | -- | A path contains a NUL byte.
+    NulInPath
   | -- | A path contains a backslash.
     BackslashInPath
   | -- | A path contains a colon, as in a drive letter.
@@ -156,7 +198,10 @@ data State = State
     dirPaths :: Set ByteString,
     filePaths :: Set ByteString,
     regulars :: Map ByteString Bool,
-    pending :: Pending
+    pending :: Pending,
+    limits :: Limits,
+    entryCount :: Int,
+    totalSize :: Int
   }
 
 -- | What extended headers have said about the next member.
@@ -205,9 +250,13 @@ data Step
   | -- | The archive is rejected and the machine has stopped.
     Reject Error
 
--- | Waiting for the first header.
+-- | Waiting for the first header, with 'defaultLimits'.
 start :: State
-start = State Header BS.empty blank Set.empty Set.empty Map.empty noPending
+start = startWith defaultLimits
+
+-- | Waiting for the first header.
+startWith :: Limits -> State
+startWith lims = State Header BS.empty blank Set.empty Set.empty Map.empty noPending lims 0 0
 
 blank :: File
 blank = File BS.empty False mempty 0 0 Nothing
@@ -251,7 +300,11 @@ data Archive
 
 -- | Read a lazy bytestring one chunk at a time.
 readArchive :: LBS.ByteString -> Archive
-readArchive = go start . LBS.toChunks
+readArchive = readArchiveWith defaultLimits
+
+-- | 'readArchive' under the given limits.
+readArchiveWith :: Limits -> LBS.ByteString -> Archive
+readArchiveWith lims = go (startWith lims) . LBS.toChunks
   where
     go st [] = case finish st of
       Left err -> Failed err
@@ -266,7 +319,11 @@ readArchive = go start . LBS.toChunks
 --
 -- An error yields no entries.
 readEntries :: ByteString -> Either Error [Entry]
-readEntries bs = collect (readArchive (LBS.fromStrict bs)) []
+readEntries = readEntriesWith defaultLimits
+
+-- | 'readEntries' under the given limits.
+readEntriesWith :: Limits -> ByteString -> Either Error [Entry]
+readEntriesWith lims bs = collect (readArchiveWith lims (LBS.fromStrict bs)) []
   where
     collect (Next entry rest) acc = collect rest (entry : acc)
     collect End acc = Right (reverse acc)
@@ -288,23 +345,48 @@ header st
       Left err -> Reject err
       Right parsed ->
         let rest = BS.drop blockSize (input st)
-         in case parsed of
-              DirectoryHeader components ->
-                case observe (joined components) True st of
-                  Left err -> Reject err
-                  Right st' -> Yield (Entry components Directory) st' {input = rest, pending = noPending}
-              FileHeader components executable contentLen padLen ->
-                openFile
-                  st {input = rest, pending = noPending}
-                  (joined components)
-                  executable
-                  Nothing
-                  contentLen
-                  padLen
-              LinkHeader components executable payload ->
-                linkEntry st {input = rest, pending = noPending} components executable payload
-              MetaHeader meta contentLen padLen ->
-                openFile st {input = rest} BS.empty False (Just meta) contentLen padLen
+         in case admit parsed st of
+              Left err -> Reject err
+              Right counted -> dispatch parsed counted rest
+
+dispatch :: Header -> State -> ByteString -> Step
+dispatch parsed st rest =
+  case parsed of
+        DirectoryHeader components ->
+          case observe (joined components) True st of
+            Left err -> Reject err
+            Right st' -> Yield (Entry components Directory) st' {input = rest, pending = noPending}
+        FileHeader components executable contentLen padLen ->
+          openFile
+            st {input = rest, pending = noPending}
+            (joined components)
+            executable
+            Nothing
+            contentLen
+            padLen
+        LinkHeader components executable payload ->
+          linkEntry st {input = rest, pending = noPending} components executable payload
+        MetaHeader meta contentLen padLen ->
+          openFile st {input = rest} BS.empty False (Just meta) contentLen padLen
+
+-- | Count a member against the limits, or an extended header against its
+-- size limit.
+admit :: Header -> State -> Either Error State
+admit parsed st = case parsed of
+  MetaHeader _ len _ -> do
+    require (len <= maxHeaderBodySize lims) (LimitExceeded HeaderBodySize)
+    Right st
+  FileHeader _ _ len _ -> do
+    st' <- counted
+    require (len <= maxMemberSize lims) (LimitExceeded MemberSize)
+    require (len <= maxTotalSize lims - totalSize st') (LimitExceeded TotalSize)
+    Right st' {totalSize = totalSize st' + len}
+  _ -> counted
+  where
+    lims = limits st
+    counted = do
+      require (entryCount st < maxEntries lims) (LimitExceeded EntryCount)
+      Right st {entryCount = entryCount st + 1}
 
 linkEntry :: State -> [ByteString] -> Bool -> Content -> Step
 linkEntry st components executable payload =
@@ -449,7 +531,7 @@ mergePending old new =
 -- not split a record. Keywords that change the mode or layout of a member
 -- are refused.
 paxRecords :: ByteString -> Either Error Pending
-paxRecords = go [] noPending
+paxRecords = go Set.empty noPending
   where
     go seen found body
       | BS.null body = Right found
@@ -468,7 +550,7 @@ paxRecords = go [] noPending
           let record = BS.take (len - BS.length digits - 2) (BS.drop 1 afterDigits)
               (key, value) = BS.break (== 61) record
           require (not (BS.null value)) InvalidExtendedHeader
-          require (acceptedKey key && key `notElem` seen) InvalidExtendedHeader
+          require (acceptedKey key && not (Set.member key seen)) InvalidExtendedHeader
           require (key /= path || BS.notElem 10 value) InvalidExtendedHeader
           let value' = BS.drop 1 value
           found' <- case () of
@@ -483,7 +565,7 @@ paxRecords = go [] noPending
                     InvalidExtendedHeader
                   Right found {pendingSize = Just (read (C.unpack value'))}
               | otherwise -> Right found
-          go (key : seen) found' (BS.drop len body)
+          go (Set.insert key seen) found' (BS.drop len body)
     path = C.pack "path"
     -- Keys that change the mode or layout of a member are refused.
     acceptedKey key =
@@ -608,13 +690,13 @@ parseMember pend gnu block contentKind = do
     _ -> do
       require (effective == 0) NonZeroLinkSize
       let target = maybe stored id (pendingLink pend)
-      require (not (BS.null target) && isUtf8 target) InvalidLinkTarget
+      require (not (BS.null target) && BS.notElem 0 target && isUtf8 target) InvalidLinkTarget
       if contentKind == SymlinkKind
         then do
           require (symlinkStaysInside components target) InvalidLinkTarget
           Right (LinkHeader components False (Symlink target))
         else do
-          targetPath <- pathComponents FileKind target
+          targetPath <- pathComponents' True FileKind target
           Right (LinkHeader components (mode .&. 0o100 /= 0) (Hardlink targetPath))
 
 isUtf8 :: ByteString -> Bool
@@ -666,6 +748,7 @@ classify utf8 part
   | not utf8 && BS.any (>= 128) part = Left NonAsciiPath
   | part == dot = Left DotPathComponent
   | part == dotDot = Left ParentPathComponent
+  | BS.elem 0 part = Left NulInPath
   | BS.elem backslash part = Left BackslashInPath
   | BS.elem colon part = Left ColonInPath
   | otherwise = Right part
@@ -741,17 +824,18 @@ observe path directory st
   | covers path st = Left FilePathPrefix
   | otherwise = Right st {filePaths = Set.insert path (filePaths st)}
 
+-- | Some proper ancestor of the path is in the set.
 extendsFile :: ByteString -> Set ByteString -> Bool
-extendsFile path =
-  Set.foldr (\other found -> childOf other path || found) False
+extendsFile path set =
+  any (`Set.member` set) (init (scanl1 (\a b -> a <> BS.singleton slash <> b) (BS.split slash path)))
 
+-- | Some member lies under the path. Such members sort together, directly
+-- after @path/@.
 covers :: ByteString -> State -> Bool
 covers path st = hit (filePaths st) || hit (dirPaths st)
   where
-    hit = Set.foldr (\other found -> childOf path other || found) False
-
-childOf :: ByteString -> ByteString -> Bool
-childOf parent path = BS.isPrefixOf (parent <> BS.singleton slash) path
+    prefix = path <> BS.singleton slash
+    hit set = maybe False (BS.isPrefixOf prefix) (Set.lookupGE prefix set)
 
 require :: Bool -> Error -> Either Error ()
 require True _ = Right ()
