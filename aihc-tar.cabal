@@ -29,7 +29,9 @@ library
   import: warnings
   exposed-modules: Codec.Archive.Tar
   hs-source-dirs: src
-  build-depends: base >= 4.18 && < 5
+  build-depends:
+    base >= 4.18 && < 5,
+    bytestring
 
 executable aihc-tar
   import: warnings
@@ -39,6 +41,9 @@ executable aihc-tar
   hs-source-dirs: app
   build-depends:
     base >= 4.18 && < 5,
+    bytestring,
+    directory,
+    filepath,
     aihc-tar
 
 test-suite minefield

@@ -66,7 +66,7 @@ F61-number-uid-not-octal	reject	ok
 F62-pax-schily-realsize	reject	ok	
 F63-end-unpadded	reject	ok	
 F64-end-truncated-in-header	reject	ok	
-F65-archive-without-members	accept	bad	rejects a case to accept
+F65-archive-without-members	accept	ok	
 F66-archive-no-bytes	tolerate	minus	
 F67-extended-without-member	reject	ok	
 F68-size-on-symlink	reject	ok	
@@ -86,15 +86,15 @@ F81-pax-unknown-key	accept	bad	rejects a case to accept
 F82-pax-times	accept	bad	rejects a case to accept
 F83-size-on-fifo	reject	ok	
 K01-kind-trailing-slash-file	reject	ok	
-K02-linkname-on-file	tolerate	minus	
+K02-linkname-on-file	tolerate	plus	
 K03-symlink-trailing-slash	reject	ok	
 K04-name-empty-with-prefix	reject	ok	
 K05-hardlink-trailing-slash	reject	ok	
 K06-symlink-named-dot	reject	ok	
-K07-dir-name-empty-with-prefix	accept	bad	rejects a case to accept
+K07-dir-name-empty-with-prefix	accept	ok	
 K08-type-fifo	reject	ok	
-K09-file-executable	accept	bad	rejects a case to accept
-K10-file-executable-group-other	accept	bad	rejects a case to accept
+K09-file-executable	accept	ok	
+K10-file-executable-group-other	accept	ok	
 K11-pax-mode	reject	ok	
 K12-pax-acl	reject	ok	
 K13-number-mode-base256	reject	ok	
@@ -102,9 +102,9 @@ K14-file-named-dot	reject	ok
 K15-file-trailing-dot	reject	ok	
 K16-pax-linkpath-on-file	tolerate	minus	
 N01-gnu-long-name	accept	bad	rejects a case to accept
-N02-name-fills-field	accept	bad	rejects a case to accept
+N02-name-fills-field	accept	ok	
 N03-pax-long-name	accept	bad	rejects a case to accept
-N04-ustar-prefix	accept	bad	rejects a case to accept
+N04-ustar-prefix	accept	ok	
 N05-name-dot	tolerate	minus	
 N06-name-leading-dot-slash	tolerate	minus	
 N07-symlink-absolute	tolerate	minus	
@@ -115,7 +115,7 @@ N11-gnu-prefix-field	reject	ok
 N12-name-absolute	reject	ok	
 N13-name-backslash	reject	ok	
 N14-name-bytes-after-nul	reject	ok	
-N15-name-control-character	tolerate	minus	
+N15-name-control-character	tolerate	plus	
 N16-name-dotdot	reject	ok	
 N17-name-empty	reject	ok	
 N18-name-not-utf8	reject	ok	
@@ -157,12 +157,12 @@ N53-name-dotdot-inside	reject	ok
 N54-pax-path-not-ascii	accept	bad	rejects a case to accept
 N55-gnu-long-link-and-name	accept	bad	rejects a case to accept
 N56-pax-path-equals-sign	accept	bad	rejects a case to accept
-N57-ustar-prefix-fills-field	accept	bad	rejects a case to accept
+N57-ustar-prefix-fills-field	accept	ok	
 N58-ustar-prefix-under-pax	accept	bad	rejects a case to accept
 N59-symlink-target-dotdot-after-symlink	accept	bad	rejects a case to accept
 N60-pax-global-name-directory	accept	bad	rejects a case to accept
-S01-tree-dir-after-contents	accept	bad	rejects a case to accept
-S02-tree-duplicate-dir	accept	bad	rejects a case to accept
+S01-tree-dir-after-contents	accept	ok	
+S02-tree-duplicate-dir	accept	ok	
 S03-hardlink-missing-target	reject	ok	
 S04-hardlink-to-itself	reject	ok	
 S05-hardlink-to-later-member	reject	ok	
@@ -185,7 +185,7 @@ S21-tree-duplicate-dir-file	reject	ok
 S22-tree-duplicate-dir-symlink	reject	ok	
 S23-tree-duplicate-file-symlink	reject	ok	
 S24-tree-duplicate-symlink	reject	ok	
-S25-tree-dir-not-writable	accept	bad	rejects a case to accept
+S25-tree-dir-not-writable	accept	ok	
 S26-hardlink-to-dir	reject	ok	
 S27-hardlink-through-symlink	reject	ok	
 S28-hardlink-target-trailing-slash	reject	ok	
